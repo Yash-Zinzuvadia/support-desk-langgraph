@@ -1,0 +1,8 @@
+# Keep local credentials, environments, and application state out of the build context.
+.env
+.git
+.venv
+.uv-cache
+.pytest_cache
+**/__pycache__
+data

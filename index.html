@@ -1,0 +1,452 @@
+<!doctype html>
+<!-- Local Support Desk UI for sign-in, case operations, and staff diagnostics. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support Desk</title>
+  <style>
+    :root{font:16px system-ui;color:#eaf0fa;background:#101722;color-scheme:dark;accent-color:#86ebc3}
+    *{box-sizing:border-box}
+    [hidden]{display:none!important}
+    body{margin:0}
+    main{max-width:1080px;padding:28px 22px;margin:auto}
+    main:has(#workspace[hidden]){max-width:444px;padding-top:clamp(40px,11vh,104px)}
+    header,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    header{justify-content:space-between;margin-bottom:20px}
+    h1{font-size:1.75rem;margin:0}
+    h2{font-size:1.15rem;margin:0 0 14px}
+    p{line-height:1.55;margin:10px 0;max-width:68ch}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    #new-case:not([hidden]) ~ #case-result{grid-column:1/-1}
+    section{min-width:0;padding:20px;border:1px solid #344155;background:#172232;border-radius:12px;margin-bottom:16px}
+    #sign-in{max-width:400px}
+    textarea,input,select,button{font:inherit;border-radius:8px;padding:10px 12px;min-height:44px}
+    textarea,input,select{background:#101722;color:#eaf0fa;border:1px solid #50637f;width:100%;margin:4px 0 12px}
+    textarea{resize:vertical}
+    label{display:block}
+    button{border:1px solid transparent;background:#86ebc3;color:#10251e;cursor:pointer}
+    button.secondary{background:#24364d;border-color:#415772;color:#fff}
+    button:hover:not(:disabled){filter:brightness(1.12)}
+    :focus-visible{outline:2px solid #86ebc3;outline-offset:3px}
+    button:disabled{opacity:.55;cursor:wait}
+    .hint,#identity{font-size:.875rem;color:#b9c7db}
+    .error{color:#ffb6af}
+    #approval{border-color:#a28c5a}
+    #answer{white-space:pre-wrap;overflow-wrap:anywhere}
+    #status{display:block;font-weight:650;color:#a4f0d0}
+    #steps{padding-left:1.5rem;line-height:1.7}
+    summary{cursor:pointer}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem;line-height:1.55}
+    @media(max-width:680px){.grid{grid-template-columns:1fr;gap:0}main{padding:20px 16px}main:has(#workspace[hidden]){padding-top:40px}section{padding:16px}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Support Desk</h1>
+    <div id="account" class="actions" hidden>
+      <span id="identity"></span>
+      <button id="logout" class="secondary" type="button">Sign out</button>
+    </div>
+  </header>
+  <section id="sign-in">
+    <h2>Sign in</h2>
+    <form id="login-form" method="post" action="/api/login">
+      <label for="username">Username</label>
+      <input id="username" autocomplete="username" maxlength="64" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" maxlength="128" required>
+      <button>Sign in</button>
+      <p id="login-error" class="error" role="alert" hidden></p>
+    </form>
+    <p class="hint">If this is your first run, create the demo accounts with <code>python cli.py seed</code>.</p>
+  </section>
+  <div id="workspace" hidden>
+    <div class="grid">
+      <section id="new-case" hidden>
+        <h2>New request</h2>
+        <form id="run-form">
+          <label for="message">Customer request</label>
+          <textarea id="message" rows="3" maxlength="2000" required>Can I return ORD-1001?</textarea>
+          <label for="mode">Model mode</label>
+          <select id="mode">
+            <option value="demo">Offline simulation</option>
+            <option value="gemini">Gemini</option>
+          </select>
+          <button>Run request</button>
+        </form>
+        <p class="hint">Try tracking ORD-1002 or requesting a return for ORD-1001.</p>
+      </section>
+      <section>
+        <h2>Find a case</h2>
+        <form id="load-form">
+          <label for="thread">Case ID</label>
+          <input id="thread" placeholder="Paste a case ID" maxlength="36" required>
+          <div class="actions">
+            <button class="secondary">Load case</button>
+            <button id="copy-id" class="secondary" type="button" hidden>Copy case ID</button>
+          </div>
+        </form>
+      </section>
+      <section id="case-result" aria-live="polite">
+        <h2>Case status</h2>
+        <span id="status">No case selected</span>
+        <p id="answer" hidden></p>
+        <p id="run-progress" class="hint" hidden></p>
+        <button id="cancel-run" class="secondary" type="button" hidden>Cancel run</button>
+      </section>
+    </div>
+    <section id="clarification" hidden>
+      <h2>Reply to this case</h2>
+      <form id="follow-up-form">
+        <label for="follow-up-message">Order ID</label>
+        <input id="follow-up-message" placeholder="ORD-1001" maxlength="32" required>
+        <button>Send reply</button>
+      </form>
+    </section>
+    <section id="approval" hidden>
+      <h2>Return approval</h2>
+      <p id="approval-text"></p>
+      <p id="proposal-details" class="hint"></p>
+      <details>
+        <summary>Proposal fingerprint</summary>
+        <pre id="proposal-digest"></pre>
+      </details>
+      <form id="decision-form">
+        <label for="note">Supervisor note (optional)</label>
+        <input id="note" maxlength="500">
+        <div class="actions">
+          <button value="approve">Approve</button>
+          <button class="secondary" value="decline">Decline</button>
+        </div>
+      </form>
+      <p class="hint">Approval can create one simulated return for the entire order.</p>
+    </section>
+    <section id="diagnostics" hidden>
+      <h2>Workflow details</h2>
+      <p id="metadata" class="hint"></p>
+      <p id="workflow-failure" class="error" hidden></p>
+      <ol id="steps"></ol>
+      <details id="evidence-details">
+        <summary>Tool evidence</summary>
+        <pre id="evidence"></pre>
+      </details>
+      <details id="context-details" hidden>
+        <summary>Model context budgets</summary>
+        <pre id="context-usage"></pre>
+      </details>
+      <details id="return-audit-details" hidden>
+        <summary>Return audit events</summary>
+        <pre id="return-audit"></pre>
+      </details>
+    </section>
+  </div>
+</main>
+<script>
+  const element = id => document.getElementById(id);
+  const activeRunStates = new Set(['queued', 'running', 'retry_wait']);
+  const statusLabels = {
+    queued: 'Queued', running: 'Running', retry_wait: 'Waiting to retry', failed: 'Run failed',
+    cancelled: 'Cancelled', expired: 'Run expired', waiting_approval: 'Waiting for approval',
+    waiting_clarification: 'Waiting for your reply', requires_restart: 'Start a new case',
+    completed: 'Completed', escalated: 'Needs support',
+  };
+  let currentCase = null;
+  let accountRole = null;
+  let currentRunId = null;
+
+  async function api(path, options = {}) {
+    // Keep the server's safe error message and status for the current form.
+    const response = await fetch(path, options);
+    const data = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = new Error(data?.detail || 'The request could not be completed.');
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function post(path, data) {
+    // All writes share the same cookie-authenticated transport.
+    if (data === undefined) return api(path, {method: 'POST'});
+    return api(path, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data),
+    });
+  }
+
+  function showAnswer(status, message = '') {
+    // Render server text as plain text, including user-visible answers.
+    element('status').textContent = status;
+    element('answer').textContent = message;
+    element('answer').hidden = !message;
+  }
+
+  function clearCase() {
+    // Clear the previous case before switching accounts or loading another case.
+    currentCase = null;
+    currentRunId = null;
+    element('run-progress').hidden = true;
+    element('cancel-run').hidden = true;
+    element('approval').hidden = true;
+    element('clarification').hidden = true;
+    element('follow-up-form').reset();
+    element('diagnostics').hidden = true;
+    element('copy-id').hidden = true;
+    element('note').value = '';
+    element('steps').replaceChildren();
+    element('metadata').textContent = '';
+    element('workflow-failure').textContent = '';
+    element('workflow-failure').hidden = true;
+    element('evidence').textContent = '';
+    element('evidence-details').open = false;
+    element('context-details').hidden = true;
+    element('context-details').open = false;
+    element('context-usage').textContent = '';
+    element('proposal-details').textContent = '';
+    element('proposal-digest').textContent = '';
+    element('return-audit-details').hidden = true;
+    element('return-audit-details').open = false;
+    element('return-audit').textContent = '';
+    showAnswer('No case selected');
+  }
+
+  function showAccount(actor) {
+    // Expose only the workspace sections appropriate to the signed-in role.
+    clearCase();
+    accountRole = actor?.role;
+    element('thread').value = '';
+    element('run-form').reset();
+    element('identity').textContent = actor ? `${actor.username} · ${actor.role} · ${actor.tenant}` : '';
+    element('account').hidden = !actor;
+    element('workspace').hidden = !actor;
+    element('new-case').hidden = actor?.role !== 'customer';
+    element('sign-in').hidden = Boolean(actor);
+    element('login-error').hidden = true;
+  }
+
+  function loginError(message) {
+    // Show the sign-in error in the accompanying alert region.
+    element('login-error').textContent = message;
+    element('login-error').hidden = false;
+  }
+
+  function renderCase(data) {
+    // Use server-provided capabilities to display customer or supervisor controls.
+    currentCase = data;
+    element('thread').value = data.thread_id;
+    element('copy-id').hidden = false;
+    showAnswer(statusLabels[data.status] || data.status, data.answer);
+
+    element('clarification').hidden = !data.clarification;
+    element('approval').hidden = !data.pause;
+    if (data.pause) {
+      element('approval-text').textContent = `${data.pause.order_id} · ${data.pause.question}`;
+      const expiry = new Date(data.pause.expires_at * 1000).toLocaleString();
+      element('proposal-details').textContent = `Proposal ${data.pause.proposal_id} · Expires ${expiry} · Policy ${data.pause.policy_version}`;
+      element('proposal-digest').textContent = data.pause.proposal_digest;
+    }
+    element('diagnostics').hidden = !data.trace && !data.return_audit?.length;
+    if (element('diagnostics').hidden) return;
+    const mode = data.mode === 'demo' ? 'Offline simulation' : 'Gemini';
+    element('metadata').textContent = data.mode ? `${mode} · Specialist turns ${data.model_turns}` : '';
+    element('workflow-failure').textContent = data.workflow_failure || '';
+    element('workflow-failure').hidden = !data.workflow_failure;
+    const steps = (data.trace || []).map(name => {
+      const item = document.createElement('li');
+      item.textContent = name.replaceAll('_', ' ');
+      return item;
+    });
+    element('steps').replaceChildren(...steps);
+    element('evidence-details').hidden = !data.evidence?.length;
+    element('evidence').textContent = JSON.stringify(data.evidence || [], null, 2);
+    element('return-audit-details').hidden = !data.return_audit?.length;
+    element('return-audit').textContent = JSON.stringify(data.return_audit || [], null, 2);
+    element('context-details').hidden = !data.context_usage?.length;
+    element('context-usage').textContent = (data.context_usage || []).map(usage => {
+      const method = usage.count_method === 'utf8_estimate' ? 'Estimated' : 'Gemini text count with estimated overhead';
+      return `${usage.role}: ${usage.input_tokens} / ${usage.input_limit} input tokens · ${usage.reserved_output_tokens} reserved for output · ${method}`;
+    }).join('\n');
+  }
+
+  async function perform(action, onError) {
+    // Prevent repeated submissions while an action is still running.
+    const buttons = [...document.querySelectorAll('button:not(#cancel-run)')];
+    buttons.forEach(button => button.disabled = true);
+    try {
+      await action();
+    } catch (error) {
+      onError(error);
+    } finally {
+      buttons.forEach(button => button.disabled = false);
+    }
+  }
+
+  async function followRun(runId, threadId) {
+    // Watch the committed run and use the normal case read for approval or reply controls.
+    currentRunId = runId;
+    currentCase = {thread_id: threadId};
+    element('thread').value = threadId;
+    element('copy-id').hidden = false;
+    element('approval').hidden = true;
+    element('clarification').hidden = true;
+    element('diagnostics').hidden = true;
+    const progress = element('run-progress');
+    const cancel = element('cancel-run');
+    const path = '/api/runs/' + encodeURIComponent(runId);
+    function showRun(run) {
+      // The stream and the polling fallback use the same progress fields.
+      const active = activeRunStates.has(run.status);
+      const detail = run.cancel_requested && active ? 'Cancellation requested' : statusLabels[run.status];
+      const summary = 'Run ' + runId + ' · ' + detail + ' · Attempts ' + run.attempts;
+      if (progress.textContent !== summary) progress.textContent = summary;
+      progress.hidden = false;
+      cancel.hidden = !active || run.cancel_requested || !['customer', 'supervisor'].includes(accountRole);
+      if (element('status').textContent !== detail) showAnswer(detail);
+    }
+    try {
+      let run = await api(path);
+      showRun(run);
+      if (activeRunStates.has(run.status) && !await streamProgress(path, showRun)) {
+        do {
+          run = await api(path);
+          showRun(run);
+          if (!activeRunStates.has(run.status) || Date.now() / 1000 > run.deadline_at + 20) break;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        } while (true);
+      }
+      return api('/api/thread?id=' + encodeURIComponent(threadId));
+    } finally {
+      cancel.hidden = true;
+      currentRunId = null;
+    }
+  }
+
+  function streamProgress(path, showRun) {
+    // Native EventSource resumes by event ID. Persistent failures fall back to polling.
+    if (!window.EventSource) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const stream = new EventSource(path + '/events');
+      let disconnects = 0;
+      const fallback = setTimeout(() => finish(false), 30000);
+      function finish(done) {
+        clearTimeout(fallback);
+        stream.close();
+        resolve(done);
+      }
+      stream.addEventListener('run', event => showRun(JSON.parse(event.data)));
+      stream.addEventListener('done', () => finish(true));
+      stream.addEventListener('access_ended', () => finish(true));
+      stream.onopen = () => { disconnects = 0; };
+      stream.onerror = () => { if (++disconnects >= 2) finish(false); };
+    });
+  }
+
+  function runCase(action, progress) {
+    // Give case operations consistent progress, session expiry, and error feedback.
+    showAnswer(progress);
+    return perform(async () => {
+      const result = await action();
+      const data = result.run_id && activeRunStates.has(result.status)
+        ? await followRun(result.run_id, result.thread_id) : result;
+      renderCase(data);
+    }, error => {
+      if (error.status === 401) {
+        showAccount(null);
+        loginError('Your session ended. Sign in to continue.');
+      } else {
+        showAnswer('Request could not be completed', error.message);
+      }
+    });
+  }
+
+  element('cancel-run').onclick = async () => {
+    if (!currentRunId) return;
+    const button = element('cancel-run');
+    button.disabled = true;
+    try {
+      await post('/api/runs/' + encodeURIComponent(currentRunId) + '/cancel');
+      button.hidden = true;
+    } catch (error) {
+      showAnswer('Cancellation failed', error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  element('login-form').onsubmit = event => {
+    event.preventDefault();
+    element('login-error').hidden = true;
+    perform(async () => {
+      const password = element('password').value;
+      element('password').value = '';
+      showAccount(await post('/api/login', {username: element('username').value, password}));
+    }, error => loginError(error.message));
+  };
+
+  element('logout').onclick = () => perform(async () => {
+    await post('/api/logout');
+    showAccount(null);
+    element('username').focus();
+  }, error => showAnswer('Sign-out failed', error.message));
+
+  element('run-form').onsubmit = event => {
+    event.preventDefault();
+    clearCase();
+    element('thread').value = '';
+    runCase(() => post('/api/run', {message: element('message').value, mode: element('mode').value}), 'Running request');
+  };
+
+  element('load-form').onsubmit = event => {
+    event.preventDefault();
+    clearCase();
+    const id = encodeURIComponent(element('thread').value.trim());
+    runCase(() => api('/api/thread?id=' + id), 'Loading case');
+  };
+
+  element('copy-id').onclick = async () => {
+    if (!currentCase) return;
+    element('thread').value = currentCase.thread_id;
+    try {
+      await navigator.clipboard.writeText(currentCase.thread_id);
+    } catch {
+      element('thread').select();
+    }
+  };
+
+  element('decision-form').onsubmit = event => {
+    event.preventDefault();
+    if (!currentCase?.pause || !event.submitter) return;
+    const {proposal_id, proposal_digest} = currentCase.pause;
+    const decision = {approved: event.submitter.value === 'approve', note: element('note').value,
+      proposal_id, proposal_digest};
+    const thread_id = currentCase.thread_id;
+    runCase(async () => {
+      const result = await post('/api/resume', {thread_id, decision});
+      element('note').value = '';
+      return result;
+    }, 'Saving decision');
+  };
+
+  element('follow-up-form').onsubmit = event => {
+    event.preventDefault();
+    if (!currentCase?.clarification) return;
+    const {thread_id, clarification} = currentCase;
+    const message = element('follow-up-message').value;
+    runCase(async () => {
+      const result = await post('/api/follow-up', {thread_id, clarification_id: clarification.clarification_id, message});
+      element('follow-up-form').reset();
+      return result;
+    }, 'Sending reply');
+  };
+
+  perform(async () => showAccount(await api('/api/me')), error => {
+    showAccount(null);
+    if (error.status !== 401) loginError(error.message);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+name: Offline workflow verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Install OCR on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+      - name: Install locked dependencies
+        run: python -m pip install -r requirements-lock.txt
+      - name: Run offline tests
+        run: python -B -m pytest -q -p no:cacheprovider
+      - name: Measure workflow labels
+        run: python -B -m support.workflow_eval
+      - name: Compare fixture retrieval strategies
+        run: python -B -m support.retrieval_eval --provider offline

@@ -1,0 +1,58 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	triage(triage)
+	general(general)
+	clarify(clarify)
+	specialist(specialist)
+	tools(tools<hr/><small><em>__tools = get_order, get_shipping_status, get_return_policy, check_return_eligibility, search_knowledge_base</em></small>)
+	record_evidence(record_evidence)
+	review(review)
+	cached_policy(cached_policy)
+	release_policy(release_policy)
+	prepare_return(prepare_return)
+	human_approval(human_approval)
+	execute_return(execute_return)
+	finalize(finalize)
+	escalate(escalate)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> triage;
+	cached_policy -.-> __end__;
+	cached_policy -.-> specialist;
+	clarify -.-> escalate;
+	clarify -.-> specialist;
+	execute_return -.-> escalate;
+	execute_return -.-> finalize;
+	human_approval -.-> escalate;
+	human_approval -.-> execute_return;
+	human_approval -.-> finalize;
+	prepare_return -.-> escalate;
+	prepare_return -.-> human_approval;
+	record_evidence --> specialist;
+	release_policy -.-> __end__;
+	release_policy -.-> escalate;
+	release_policy -.-> specialist;
+	review -.-> escalate;
+	review -.-> finalize;
+	review -.-> prepare_return;
+	review -.-> release_policy;
+	specialist -.-> escalate;
+	specialist -.-> review;
+	specialist -.-> tools;
+	tools --> record_evidence;
+	triage -.-> cached_policy;
+	triage -.-> clarify;
+	triage -.-> escalate;
+	triage -.-> general;
+	triage -.-> specialist;
+	escalate --> __end__;
+	finalize --> __end__;
+	general --> __end__;
+	clarify -.-> clarify;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
