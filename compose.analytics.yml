@@ -1,0 +1,22 @@
+services:
+  warehouse:
+    image: pgvector/pgvector:0.8.1-pg17-trixie
+    environment:
+      POSTGRES_DB: retail_intelligence
+      POSTGRES_USER: retail_owner
+      POSTGRES_PASSWORD: local-owner-demo
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - retail_warehouse:/var/lib/postgresql/data
+      - ./warehouse/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./warehouse/02-fixtures.sql:/docker-entrypoint-initdb.d/02-fixtures.sql:ro
+      - ./warehouse/03-evaluation.sql:/docker-entrypoint-initdb.d/03-evaluation.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, retail_owner, -d, retail_intelligence]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  retail_warehouse:

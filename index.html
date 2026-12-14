@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- Local Support Desk UI for sign-in, case operations, and staff diagnostics. -->
+<!-- Retail analytics, case operations, and staff diagnostics. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Support Desk</title>
+  <title>Retail Operations Intelligence</title>
   <style>
     :root{font:16px system-ui;color:#eaf0fa;background:#101722;color-scheme:dark;accent-color:#86ebc3}
     *{box-sizing:border-box}
@@ -38,13 +38,19 @@
     #steps{padding-left:1.5rem;line-height:1.7}
     summary{cursor:pointer}
     pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem;line-height:1.55}
+    .table-scroll{overflow-x:auto}
+    table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+    th,td{padding:10px;text-align:right;border-bottom:1px solid #344155;white-space:nowrap}
+    th:first-child,td:first-child{text-align:left}
+    #analytics-citations{padding-left:1.5rem;line-height:1.55}
+    #analytics-citations li{margin-top:10px}
     @media(max-width:680px){.grid{grid-template-columns:1fr;gap:0}main{padding:20px 16px}main:has(#workspace[hidden]){padding-top:40px}section{padding:16px}}
   </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>Support Desk</h1>
+    <h1>Retail Operations Intelligence</h1>
     <div id="account" class="actions" hidden>
       <span id="identity"></span>
       <button id="logout" class="secondary" type="button">Sign out</button>
@@ -63,6 +69,31 @@
     <p class="hint">If this is your first run, create the demo accounts with <code>python cli.py seed</code>.</p>
   </section>
   <div id="workspace" hidden>
+    <section id="analytics" hidden>
+      <h2>Return-rate analysis</h2>
+      <form id="analytics-form">
+        <label for="analytics-question">Retail analytics question</label>
+        <textarea id="analytics-question" rows="3" maxlength="500" required>Which categories had the highest return rates in 2025-05, and did the return policy change?</textarea>
+        <label for="analytics-provider">Policy embeddings</label>
+        <select id="analytics-provider">
+          <option value="fixture">Offline fixture</option>
+          <option value="gemini">Gemini</option>
+        </select>
+        <button>Analyze returns</button>
+        <p class="hint">Ask for return rates using YYYY-MM or “last month”. The demo has fully observed cohorts for April and May 2025.</p>
+      </form>
+      <p id="analytics-summary" role="status" hidden></p>
+      <div id="analytics-evidence" hidden>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Category return rates">
+          <table>
+            <thead><tr><th scope="col">Category</th><th scope="col">Returns / delivered</th><th scope="col">Return rate</th><th scope="col">Previous rate</th><th scope="col">Change (pp)</th></tr></thead>
+            <tbody id="analytics-rows"></tbody>
+          </table>
+        </div>
+        <p id="analytics-metric" class="hint"></p>
+        <ul id="analytics-citations"></ul>
+      </div>
+    </section>
     <div class="grid">
       <section id="new-case" hidden>
         <h2>New request</h2>
@@ -220,6 +251,10 @@
     accountRole = actor?.role;
     element('thread').value = '';
     element('run-form').reset();
+    element('analytics-form').reset();
+    element('analytics-summary').hidden = true;
+    element('analytics-evidence').hidden = true;
+    element('analytics').hidden = !['agent', 'supervisor'].includes(accountRole);
     element('identity').textContent = actor ? `${actor.username} · ${actor.role} · ${actor.tenant}` : '';
     element('account').hidden = !actor;
     element('workspace').hidden = !actor;
@@ -232,6 +267,35 @@
     // Show the sign-in error in the accompanying alert region.
     element('login-error').textContent = message;
     element('login-error').hidden = false;
+  }
+
+  function renderAnalytics(report) {
+    const rate = value => value === null ? '—' : `${Number(value).toFixed(2)}%`;
+    const rows = report.categories.map(category => {
+      const row = document.createElement('tr');
+      const title = document.createElement('th');
+      title.scope = 'row';
+      title.textContent = category.category;
+      row.append(title);
+      const delta = category.change_pp === null ? '—' : Number(category.change_pp).toFixed(2);
+      for (const value of [`${category.returned} / ${category.delivered}`, rate(category.return_rate_pct),
+                           rate(category.previous_return_rate_pct), delta]) {
+        row.insertCell().textContent = value;
+      }
+      return row;
+    });
+    const sources = report.citations.map(policy => {
+      const item = document.createElement('li');
+      const label = document.createElement('strong');
+      label.textContent = `[${policy.citation}] ${policy.title} · Revision ${policy.revision} · As of ${policy.as_of}`;
+      item.append(label, document.createElement('br'), document.createTextNode(policy.excerpt));
+      return item;
+    });
+    element('analytics-summary').textContent = report.summary;
+    element('analytics-rows').replaceChildren(...rows);
+    element('analytics-citations').replaceChildren(...sources);
+    element('analytics-metric').textContent = `[M1] ${report.metric_definition} ${report.month} vs. ${report.previous_month}.`;
+    element('analytics-evidence').hidden = !rows.length;
   }
 
   function renderCase(data) {
@@ -398,6 +462,24 @@
     clearCase();
     element('thread').value = '';
     runCase(() => post('/api/run', {message: element('message').value, mode: element('mode').value}), 'Running request');
+  };
+
+  element('analytics-form').onsubmit = event => {
+    event.preventDefault();
+    const status = element('analytics-summary');
+    status.hidden = false;
+    status.classList.remove('error');
+    status.textContent = 'Reading warehouse data and policy revisions…';
+    element('analytics-evidence').hidden = true;
+    perform(async () => {
+      renderAnalytics(await post('/api/analytics/returns', {
+        question: element('analytics-question').value,
+        provider: element('analytics-provider').value,
+      }));
+    }, error => {
+      status.classList.add('error');
+      status.textContent = error.message;
+    });
   };
 
   element('load-form').onsubmit = event => {

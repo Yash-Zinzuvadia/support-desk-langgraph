@@ -51,7 +51,7 @@ def estimate(event: dict) -> float | None:
     used = event['input_tokens']
     if event['status'] != 'ok' or used is None:
         return None
-    if event['operation'] == 'embedding_query':
+    if event['operation'] in {'embedding_query', 'embedding_index'}:
         price = rate('SUPPORT_EMBED_INPUT_USD_PER_MILLION')
         return round(used * price / 1_000_000, 10) if price is not None else None
     output = event['output_tokens']
@@ -65,7 +65,7 @@ def estimate(event: dict) -> float | None:
     return round(total / 1_000_000, 10)
 
 
-def observe_call(callback, operation: str, model: str, call, counts):
+def observe_call(callback, operation: str, model: str, call, counts, *, count_missing_input=None):
     """Measure one provider call without copying its input, output, or exceptions."""
     if callback is None:
         return call()
@@ -82,6 +82,13 @@ def observe_call(callback, operation: str, model: str, call, counts):
         event = {'operation': operation, 'model': model if re.fullmatch(r'gemini-[a-zA-Z0-9_.-]{1,80}', model) else 'gemini',
                  'status': status, 'duration_ms': round((perf_counter() - started) * 1000, 2)}
         event.update({name: token_count(reported.get(name)) for name in COUNT_FIELDS})
+        event['input_token_source'] = 'response' if event['input_tokens'] is not None else None
+        if status == 'ok' and event['input_tokens'] is None and count_missing_input is not None:
+            meter_started = perf_counter()
+            event['input_tokens'] = token_count(count_missing_input())
+            event['token_count_ms'] = (perf_counter() - meter_started) * 1000
+            if event['input_tokens'] is not None:
+                event['input_token_source'] = 'count_tokens'
         callback({**event, 'estimated_usd': estimate(event)})
 
 

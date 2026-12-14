@@ -19,12 +19,15 @@ from support.knowledge import Knowledge
 from support.models import DemoBackend
 from support.seed import seed_demo
 from support.storage import CaseScope, SupportStore
+from support.warehouse import WarehouseUnavailable, index_policies, policy_embedder
 
 
 def request_case(client, args):
     """Send a case command through the same authenticated API as the browser."""
     if args.command == 'run':
         return client.post('/api/run', json={'message': args.message, 'mode': args.mode})
+    if args.command == 'analytics':
+        return client.post('/api/analytics/returns', json={'question': args.question, 'provider': args.provider})
     if args.command == 'show':
         return client.get('/api/thread', params={'id': args.thread_id})
     if args.command in {'run-status', 'watch'}:
@@ -213,6 +216,11 @@ def main():
     commands.add_parser('queue')
     commands.add_parser('graph')
     commands.add_parser('seed')
+    report = commands.add_parser('analytics', help='Run the staff-only retail return-rate report.')
+    report.add_argument('question')
+    report.add_argument('--provider', choices=['fixture', 'gemini'], default='fixture')
+    policy_index = commands.add_parser('analytics-index', help='Embed warehouse policy revisions as an operator.')
+    policy_index.add_argument('--provider', choices=['fixture', 'gemini'], default='fixture')
     register_knowledge_commands(commands)
     args = parser.parse_args()
 
@@ -229,6 +237,13 @@ def main():
             parser.exit(1, f'{error}\n')
         print('Demo accounts, orders, and policy documents are ready. Existing data was kept.')
         return
+    if args.command == 'analytics-index':
+        try:
+            count = index_policies(policy_embedder(args.provider))
+        except (WarehouseUnavailable, ValueError) as error:
+            parser.exit(1, f'{error}\n')
+        print(json.dumps({'provider': args.provider, 'policy_revisions_indexed': count}))
+        return
     if args.command.startswith('kb-'):
         try:
             print(json.dumps(knowledge_command(args), indent=2))
@@ -237,7 +252,7 @@ def main():
         return
 
     try:
-        with httpx.Client(base_url=f'http://127.0.0.1:{args.port}', timeout=15, trust_env=False) as client:
+        with httpx.Client(base_url=f'http://127.0.0.1:{args.port}', timeout=30, trust_env=False) as client:
             client.post('/api/login', json={
                 'username': args.user, 'password': getpass(f'Password for {args.user}: '),
             }).raise_for_status()
@@ -271,7 +286,7 @@ def main():
             detail = 'Unexpected server response.'
         parser.exit(1, f'{error.response.status_code} {detail}\n')
     except httpx.RequestError:
-        parser.exit(1, 'Could not reach the local Support Desk API. Check the server and port.\n')
+        parser.exit(1, 'Could not reach Retail Operations Intelligence. Check the server and port.\n')
 
 
 if __name__ == '__main__':

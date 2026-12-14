@@ -1,4 +1,4 @@
-"""FastAPI entry point for the loopback support desk and its browser UI."""
+"""FastAPI entry point for Retail Operations Intelligence."""
 
 import argparse
 import asyncio
@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import BoundedSemaphore
 from time import perf_counter
 from typing import Literal
 from uuid import UUID, uuid4
@@ -18,7 +19,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from support.analytics import AnalyticsQuestion, run_report
 from support.auth import Auth, SESSION_COOKIE, SESSION_SECONDS
+from support.embeddings import EmbeddingError
 from support.jobs import RunQueue
 from support.limits import Limits, RateLimited
 from support.observability import configure_request_logging, log_request, log_worker
@@ -28,9 +31,10 @@ from support.run_stream import parse_cursor, stream_run
 from support.run_trace import export_trace
 from support.storage import SCHEMA_VERSION, Actor, CaseForbidden, CaseNotFound, SupportStore
 from support.worker import BackgroundWorker, CaseRuns
+from support.warehouse import WarehouseUnavailable
 
 ROOT = Path(__file__).resolve().parent
-JSON_POSTS = {'/api/login', '/api/run', '/api/resume', '/api/follow-up'}
+JSON_POSTS = {'/api/login', '/api/run', '/api/resume', '/api/follow-up', '/api/analytics/returns'}
 load_dotenv(ROOT / '.env')
 
 
@@ -52,6 +56,11 @@ class Run(Input):
 
     message: str = Field(min_length=1, max_length=2000)
     mode: Literal['demo', 'gemini'] = 'demo'
+
+
+class AnalyticsRequest(Input):
+    question: str = Field(min_length=1, max_length=500)
+    provider: Literal['fixture', 'gemini'] = 'fixture'
 
 
 class Resume(Input):
@@ -91,6 +100,7 @@ def create_app(db_path=None, checkpoint_db=None, backend_factory=None, *, deadli
     """Register the API and one local worker over application and checkpoint SQLite."""
     store = SupportStore(db_path or application_db_path())
     checkpoints = checkpoint_db or os.getenv('CHECKPOINT_DB', ROOT / 'data/checkpoints.sqlite')
+    report_slots = BoundedSemaphore(4)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -110,7 +120,7 @@ def create_app(db_path=None, checkpoint_db=None, backend_factory=None, *, deadli
         finally:
             await asyncio.to_thread(app.state.worker.stop)
 
-    app = FastAPI(title='Support Desk', lifespan=lifespan)
+    app = FastAPI(title='Retail Operations Intelligence', lifespan=lifespan)
 
     @app.middleware('http')
     async def request_boundary(request: Request, call_next):
@@ -197,8 +207,24 @@ def create_app(db_path=None, checkpoint_db=None, backend_factory=None, *, deadli
 
     @app.get('/', response_class=FileResponse)
     def index():
-        """Serve the local support desk browser interface."""
+        """Serve the browser interface."""
         return FileResponse(ROOT / 'index.html', media_type='text/html')
+
+    @app.post('/api/analytics/returns')
+    def return_analytics(payload: AnalyticsRequest, actor: Actor = Depends(current_actor)):
+        """Run a bounded read-only report in the authenticated staff member's tenant."""
+        if actor.role not in {'agent', 'supervisor'}:
+            raise HTTPException(403, 'Sign in as staff to run retail analytics.')
+        if not report_slots.acquire(blocking=False):
+            raise RateLimited('All retail report slots are in use. Try again shortly.', 2)
+        try:
+            return run_report(actor.tenant_id, payload.question, payload.provider)
+        except AnalyticsQuestion as error:
+            raise HTTPException(422, str(error)) from None
+        except (WarehouseUnavailable, EmbeddingError) as error:
+            raise HTTPException(503, str(error)) from None
+        finally:
+            report_slots.release()
 
     @app.get('/health')
     def health(request: Request):

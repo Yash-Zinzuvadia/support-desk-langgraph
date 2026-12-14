@@ -10,7 +10,7 @@ from typing import Protocol
 import numpy as np
 
 from .ingestion import advance_generation, contains_credentials
-from .provider_usage import embedding_counts, observe_call
+from .provider_usage import embedding_counts, observe_call, token_count
 from .storage import SupportStore
 
 PROCESSING = 'unicode-nfkc-whitespace-v1'
@@ -109,7 +109,7 @@ def save_vectors(db, tenant: str, profile: EmbeddingProfile, generated: dict) ->
 class GeminiEmbedder:
     """Call Gemini's embeddings API with explicit task, output size, and timeout."""
 
-    def __init__(self, client=None, observer=None):
+    def __init__(self, client=None, observer=None, *, meter_missing_tokens=False):
         """Use local configuration and create the network client only when needed."""
         model = os.getenv('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')
         if model not in EMBEDDING_MODELS:
@@ -123,6 +123,22 @@ class GeminiEmbedder:
         self.profile = EmbeddingProfile('gemini', model, dimensions)
         self.client = client
         self.observer = observer
+        self.meter_missing_tokens = meter_missing_tokens
+
+    def count_input(self, client, contents):
+        """Ask the embedding model's tokenizer when usage is absent from the response."""
+        total = 0
+        try:
+            for content in contents:
+                result = client.models.count_tokens(model=self.profile.model, contents=content)
+                count = token_count(result.total_tokens)
+                if count is None:
+                    return None
+                total += count
+        except Exception:
+            # A metering failure leaves cost unknown and keeps the embedding result usable.
+            return None
+        return total
 
     def encode(self, texts: list[str], *, query: bool = False) -> list:
         """Generate a bounded batch using the provider's model-specific retrieval task."""
@@ -147,9 +163,10 @@ class GeminiEmbedder:
         )
         try:
             result = observe_call(
-                self.observer if query else None, 'embedding_query', self.profile.model,
+                self.observer, 'embedding_query' if query else 'embedding_index', self.profile.model,
                 lambda: client.models.embed_content(model=self.profile.model, contents=contents, config=config),
                 embedding_counts,
+                count_missing_input=(lambda: self.count_input(client, contents)) if self.meter_missing_tokens else None,
             )
             vectors = [item.values for item in (result.embeddings or [])]
             if len(vectors) != len(texts):

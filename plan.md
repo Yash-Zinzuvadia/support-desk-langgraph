@@ -1,4 +1,4 @@
-# Support Desk LangGraph implementation plan
+# Retail Operations Intelligence case workflow implementation plan
 
 All seven approved implementation phases are complete. The [Phase 7 explainer](docs/PHASE_7.md) records verification and remaining operational limits. The [architecture extension](#proposed-architecture-extension) retains the target design, including follow-on ideas beyond the local implementation.
 

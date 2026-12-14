@@ -1,6 +1,46 @@
-# Support Desk LangGraph
+# Retail Operations Intelligence
 
-A local support desk for fictional order tracking, returns, and store policy questions. It uses FastAPI for authenticated access, LangGraph for routing and pause/resume, and two SQLite files for application records and graph checkpoints. The offline mode uses scripted model responses with the real graph, tools, and checkpoint store. Gemini is optional.
+A retail operations application with staff analytics, order tracking, return approvals, and policy Q&A. The analytics workflow uses PostgreSQL for delivery-cohort metrics and pgvector for historical policy evidence. The case workflow uses FastAPI, LangGraph checkpoints, and SQLite. Both workflows operate on fictional data and offer a local mode. Gemini is optional.
+
+## Demo and live benchmark
+
+**Try it in the staff workspace:** “Which categories had the highest return rates in 2025-05, and did the return policy change?”
+
+The North demo ranks **Peripherals** first at **75%** (3 of 4 deliveries), up from **25%** in April. The report cites the April and May month-end revisions of the return policy, showing a change from **14 to 30 days** on May 15. The report shows when the policy changed and leaves causation open.
+
+| Live evaluation metric | Result |
+| --- | ---: |
+| Scenario runs passed | 39/39 across 13 labeled scenarios and three repetitions |
+| Exact citations matched | 33/33, with 100% precision and recall |
+| Completed policy lookup latency | 619 ms p95 across 21 lookups |
+| Gemini embedding latency | 566 ms p95 across 21 calls |
+| Estimated Gemini Free Tier cost | $0.00 for 273 query tokens and $0.00 for 280 indexing tokens |
+
+The benchmark used live `gemini-embedding-001` embeddings and a local embedded PostgreSQL instance with pgvector and fictional data. Workflow latency includes SQL and retrieval and excludes evaluation-only token counting. [Benchmark reproduction and metric definitions](docs/RETAIL_ANALYTICS.md#run-with-live-gemini)
+
+## Run the retail analytics demo
+
+Start with the [Windows setup](#start-on-windows-powershell) to install dependencies and seed the local accounts. Start the warehouse in a second PowerShell window from this checkout. The Compose file requires Docker and binds the warehouse to loopback port `55432`.
+
+```powershell
+docker compose -f compose.analytics.yml up -d --wait
+$env:RETAIL_WAREHOUSE_ADMIN_DSN = 'postgresql://retail_owner:local-owner-demo@127.0.0.1:55432/retail_intelligence'
+.\.venv\Scripts\python.exe cli.py analytics-index
+Remove-Item Env:RETAIL_WAREHOUSE_ADMIN_DSN
+$env:RETAIL_WAREHOUSE_DSN = 'postgresql://retail_reader:local-reader-demo@127.0.0.1:55432/retail_intelligence'
+.\.venv\Scripts\python.exe -m support.analytics_eval
+.\.venv\Scripts\python.exe app.py
+```
+
+If the app is running in another window, stop it and start it in the window with `RETAIL_WAREHOUSE_DSN` set. Open [Retail Operations Intelligence](http://127.0.0.1:8000), sign in as `agent`, and submit the prefilled question in **Return-rate analysis**. In the North fixture, Peripherals rises from 25% in April to 75% in May, and the cited policy changes from a 14-day to a 30-day window on May 15. Sign in as `south-supervisor` to compare a different tenant with a different policy history.
+
+```powershell
+.\.venv\Scripts\python.exe cli.py --user agent analytics "Which categories had the highest return rates in 2025-05, and did the return policy change?"
+```
+
+The report supports category return rates for one month specified as `YYYY-MM` or `last month` in UTC. North and South have fully observed April and May 2025 cohorts. The warehouse counts returns within 30 days of delivery and ranks the selected month’s categories by that rate. The policy review retrieves the relevant revision at each month-end, with excerpts and effective dates. The two sources establish timing. Measuring a causal effect would require a separate study.
+
+The evaluation covers 13 labeled scenarios and scores the ranked SQL result, tenant and period, cited policy revision and excerpt, policy comparison, and failure behavior. It reports citation precision, recall, exact citation-case accuracy, and p95 latency. The default fixture uses deterministic vectors and pgvector cosine distance. Live Gemini mode also reports provider latency and estimated token cost. [Analytics evaluation setup and metric definitions](docs/RETAIL_ANALYTICS.md#evaluate-against-the-labeled-fixture)
 
 This checkout implements all seven phases of the [implementation plan](plan.md). It supports authenticated tracking, same-case clarification, bounded model inputs, durable runs, supervisor-approved simulated returns, and cited policy answers with generation-aware caching. The policy catalog supports document extraction, OCR, and optional hybrid retrieval. The browser and CLI can watch committed run progress live.
 
@@ -36,7 +76,7 @@ py -3.12 -m venv .venv
 
 The seed command asks for a local demo password of 12–128 characters and stores salted Argon2id hashes for the fictional accounts. Use a password dedicated to this demo. Re-running the seed adds missing fictional policy sources and preserves existing credentials, orders, delivery dates, and document revisions. Run it once after upgrading an existing demo database to Phase 5. Stop the server with Ctrl+C. Use `app.py --port 8001` if the default port is busy.
 
-Open [Support Desk](http://127.0.0.1:8000). The API schema is at [FastAPI docs](http://127.0.0.1:8000/docs).
+Open [Retail Operations Intelligence](http://127.0.0.1:8000). The API schema is at [FastAPI docs](http://127.0.0.1:8000/docs).
 
 | Tenant | Customer accounts | Staff accounts |
 | --- | --- | --- |
@@ -110,6 +150,7 @@ Copy `.env.example` to `.env` next to `app.py`. Set `GEMINI_API_KEY` and `GEMINI
 | GET `/api/me` | Session cookie | Current account, role, and tenant |
 | POST `/api/logout` | Session cookie | Revokes the session and clears the cookie |
 | POST `/api/run` | `{"message":"Track ORD-1002","mode":"demo"}` | Customer |
+| POST `/api/analytics/returns` | `{"question":"Category return rates in 2025-05?","provider":"fixture"}` | Staff in their authenticated tenant |
 | GET `/api/thread?id=UUID` | Case ID and session cookie | Owner or same-tenant staff |
 | POST `/api/follow-up` | `{"thread_id":"UUID","clarification_id":"UUID","message":"ORD-1001"}` | Owning customer with the current clarification ID |
 | POST `/api/resume` | Case ID and `decision` with `approved`, `proposal_id`, `proposal_digest`, and optional `note` | Same-tenant supervisor |

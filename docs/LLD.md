@@ -1,4 +1,4 @@
-# Support Desk low-level design
+# Retail Operations Intelligence case workflow design
 
 ## Run and event delivery
 

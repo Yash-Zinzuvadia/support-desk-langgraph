@@ -1,4 +1,4 @@
-name: Offline workflow verification
+name: Workflow and analytics verification
 
 on:
   push:
@@ -31,3 +31,23 @@ jobs:
         run: python -B -m support.workflow_eval
       - name: Compare fixture retrieval strategies
         run: python -B -m support.retrieval_eval --provider offline
+
+  warehouse:
+    runs-on: ubuntu-latest
+    env:
+      RETAIL_WAREHOUSE_DSN: postgresql://retail_reader:local-reader-demo@127.0.0.1:55432/retail_intelligence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: python -m pip install -r requirements-lock.txt
+      - run: docker compose -f compose.analytics.yml up -d --wait
+      - name: Index demo policy revisions
+        env:
+          RETAIL_WAREHOUSE_ADMIN_DSN: postgresql://retail_owner:local-owner-demo@127.0.0.1:55432/retail_intelligence
+        run: python cli.py analytics-index
+      - run: python -B -m support.analytics_eval
+      - run: python -B -m pytest -q tests/test_analytics_warehouse.py

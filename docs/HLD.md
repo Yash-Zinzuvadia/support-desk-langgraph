@@ -1,4 +1,6 @@
-# Support Desk high-level design
+# Retail Operations Intelligence high-level design
+
+The [retail analytics design](RETAIL_ANALYTICS.md) covers the PostgreSQL and pgvector staff workflow. This document describes the case workflow.
 
 The application is a local, fictional support desk for customers who need order tracking, store policy answers, or help requesting a return. Support agents can inspect case progress, and supervisors can authorize one simulated full-order return. A local operator publishes the policies those answers are grounded in.
 

@@ -34,6 +34,20 @@ def sign_in(client, demo_password):
     return login
 
 
+def test_analytics_requires_staff_and_a_supported_question(client, sign_in, monkeypatch):
+    monkeypatch.delenv('RETAIL_WAREHOUSE_DSN', raising=False)
+    path = '/api/analytics/returns'
+    question = {'question': 'Which categories had the highest return rates in 2025-05?'}
+    assert client.post(path, json=question).status_code == 401
+    sign_in('alice')
+    assert client.post(path, json=question).status_code == 403
+    sign_in('agent')
+    assert client.post(path, json={**question, 'tenant': 'south'}).status_code == 422
+    for unsupported in ('Show revenue in 2025-05', 'Return rates in 2025-13', 'Return rates in 2025-04 and 2025-05'):
+        assert client.post(path, json={'question': unsupported}).status_code == 422
+    assert client.post(path, json=question).status_code == 503
+
+
 def test_session_cookie_and_logout(client, sign_in, store):
     assert client.get('/').status_code == 200
     assert client.get('/health').json() == {'status': 'ok'}

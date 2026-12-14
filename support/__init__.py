@@ -1,1 +1,1 @@
-"""Support Desk: a small, explicit LangGraph workflow."""
+"""Retail Operations Intelligence workflows."""
